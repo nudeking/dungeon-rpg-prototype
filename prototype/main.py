@@ -20,6 +20,9 @@ import pygame
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core.battle import Battle, Combatant, Skill  # noqa: E402
 from core.content import sample_enemies, sample_party  # noqa: E402
+from core.expedition import Expedition, Loot  # noqa: E402
+from core.game import Game  # noqa: E402
+from core.simulate import enemy_group  # noqa: E402
 
 W, H = 1024, 640
 INK = (18, 16, 14)
@@ -32,6 +35,7 @@ CARD = (38, 34, 30)
 CARD_EDGE = (96, 84, 64)
 
 FONT_CANDIDATES = [
+    "assets/font.otf",  # subset font bundled for web builds
     "/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc",
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
     "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
@@ -48,13 +52,18 @@ def load_font(size: int) -> pygame.font.Font:
 
 
 class App:
-    def __init__(self, demo: bool = False) -> None:
+    def __init__(self, demo: bool = False, battle_only: bool = False) -> None:
         pygame.init()
         self.screen = pygame.display.set_mode((W, H))
         pygame.display.set_caption("ダンジョンRPG 試作 - 戦闘")
         self.font = load_font(20)
         self.font_small = load_font(16)
         self.font_big = load_font(28)
+        self.game = Game()
+        self.expedition = Expedition(seed=20261228)
+        self.state = "battle" if battle_only else "route"
+        self.message = "進む場所を選んでください"
+        self.pending_place = None
         self.battle = Battle(sample_party(), sample_enemies())
         self.selected: Skill | None = None
         self.enemy_timer = 0.0
@@ -93,6 +102,8 @@ class App:
 
     # ---------- input ----------
     def choose_action(self, index: int) -> None:
+        if self.state != "battle":
+            return
         actor = self.battle.current
         if actor is None or actor.side != "party" or self.battle.finished:
             return
@@ -113,6 +124,22 @@ class App:
             self.selected = None
 
     def click(self, pos: tuple[int, int]) -> None:
+        if self.state == "route":
+            for i, rect in enumerate(self.route_rects()):
+                if rect.collidepoint(pos):
+                    self.choose_place(i)
+                    return
+            return
+        if self.state == "boundary":
+            for label, rect in self.boundary_buttons():
+                if rect.collidepoint(pos):
+                    if label == "帰還する":
+                        self.finish_expedition("returned")
+                    else:
+                        self.state = "route"
+                        self.message = "次の階層へ進みます"
+                    return
+            return
         for i, (_, rect) in enumerate(self.buttons()):
             if rect.collidepoint(pos):
                 self.choose_action(i)
@@ -127,6 +154,84 @@ class App:
                 self.battle.act(actor, self.selected, combatant)
                 self.selected = None
                 return
+
+    # ---------- expedition ----------
+    def route_rects(self) -> list[pygame.Rect]:
+        choices = self.expedition.current_choices
+        return [pygame.Rect(212 + i * 220, 240, 200, 150) for i in range(len(choices))]
+
+    def boundary_buttons(self) -> list[tuple[str, pygame.Rect]]:
+        return [("帰還する", pygame.Rect(262, 420, 220, 56)),
+                ("もう1階層潜る", pygame.Rect(542, 420, 220, 56))]
+
+    def choose_place(self, index: int) -> None:
+        place = self.expedition.current_choices[index]
+        self.pending_place = (index, place)
+        if place.kind in {"battle", "elite", "unknown"}:
+            self.game._reset_for_battle()
+            enemies = enemy_group("雑魚集団" if place.kind == "battle" else "状態異常敵")
+            scale = 0.45 * (1.4 if place.kind == "elite" else 1.0)
+            for enemy in enemies:
+                enemy.max_hp = round(enemy.max_hp * scale)
+                enemy.hp = enemy.max_hp
+                enemy.attack = round(enemy.attack * scale)
+            self.battle = Battle(self.game.party, enemies,
+                                 frames=self.game.board.frames())
+            self.state = "battle"
+        elif place.kind == "rest":
+            for member in self.game.party:
+                if member.alive:
+                    member.hp = min(member.max_hp, member.hp + round(member.max_hp * 0.3))
+            self.message = "休息してHPが回復した"
+            self.complete_place(Loot())
+        else:
+            loot = self.game._loot_for(place.kind, self.expedition.floor_index)
+            self.message = f"{place.label}で戦利品を得た（未確定）"
+            self.complete_place(loot)
+
+    def complete_place(self, loot: Loot) -> None:
+        index, _place = self.pending_place
+        if loot.items:
+            from core.equipment import generate_equipment
+            self.game.pending_items.append(
+                generate_equipment(index + self.expedition.floor_index * 10,
+                                   "weapon", self.expedition.floor_index + 1))
+        self.expedition.choose(index, loot)
+        self.pending_place = None
+        if self.expedition.floor_index >= 3:
+            self.finish_expedition("returned")
+        elif self.expedition.step_index == 0:
+            self.state = "boundary"
+        else:
+            self.state = "route"
+
+    def finish_expedition(self, outcome: str) -> None:
+        if outcome == "returned":
+            self.expedition.return_home()
+            self.game.inventory.extend(self.game.pending_items)
+        elif outcome == "wiped":
+            self.expedition.wipe()
+        self.game.pending_items = []
+        self.pending_place = None
+        self.game.town.add(self.expedition.confirmed)
+        self.state = "result"
+        self.message = {"returned": "帰還した。戦利品が確定した",
+                        "wiped": "全滅した。未確定の戦利品を失った"}[outcome]
+
+    def on_battle_finished(self) -> None:
+        if self.battle.finished == "victory":
+            for member in self.game.party:
+                if not member.alive:
+                    member.hp = round(member.max_hp * 0.25)
+            loot = self.game._loot_for(self.pending_place[1].kind,
+                                       self.expedition.floor_index)
+            self.message = "勝利した（戦利品は未確定）"
+            self.complete_place(loot)
+        elif self.battle.finished == "defeat":
+            self.finish_expedition("wiped")
+        else:  # fled: no loot, place consumed
+            self.message = "離脱した"
+            self.complete_place(Loot())
 
     # ---------- drawing ----------
     def draw_silhouette(self, rect: pygame.Rect, c: Combatant) -> None:
@@ -203,6 +308,9 @@ class App:
             self.screen.blit(text, (rect.x + 92, rect.bottom - 26))
 
     def draw(self) -> None:
+        if self.state in {"route", "boundary", "result"}:
+            self.draw_expedition()
+            return
         self.screen.fill((24, 21, 18))
         # Stone wall backdrop
         for row in range(6):
@@ -267,6 +375,47 @@ class App:
                 )
         pygame.display.flip()
 
+    def draw_expedition(self) -> None:
+        self.screen.fill((24, 21, 18))
+        exp = self.expedition
+        title = f"潜行中  {exp.floor_index + 1}階層目  {exp.step_index + 1}/6場所目"
+        if self.state == "result":
+            title = "潜行結果"
+        self.screen.blit(self.font_big.render(title, True, PARCHMENT), (24, 24))
+        hp = "  ".join(f"{p.name} HP{p.hp}/{p.max_hp}" for p in self.game.party)
+        self.screen.blit(self.font_small.render(hp, True, MUTED), (24, 70))
+        loot = exp.unconfirmed
+        loot_text = (f"未確定の戦利品: 通貨{loot.currency} 素材{loot.materials} "
+                     f"経験値{loot.experience} アイテム{loot.items}")
+        self.screen.blit(self.font.render(loot_text, True, ACCENT), (24, 104))
+        self.screen.blit(self.font.render(self.message, True, PARCHMENT), (24, 150))
+        if self.state == "route":
+            for place, rect in zip(exp.current_choices, self.route_rects()):
+                pygame.draw.rect(self.screen, CARD, rect, border_radius=8)
+                pygame.draw.rect(self.screen, CARD_EDGE, rect, 2, border_radius=8)
+                self.screen.blit(self.font_big.render(place.label, True, PARCHMENT),
+                                 (rect.x + 16, rect.y + 16))
+                self.screen.blit(self.font_small.render(f"危険度: {place.danger}", True, BLOOD),
+                                 (rect.x + 16, rect.y + 64))
+                self.screen.blit(self.font_small.render(place.reward_tendency, True, MUTED),
+                                 (rect.x + 16, rect.y + 96))
+        elif self.state == "boundary":
+            info = exp.boundary_info(self.game.party_hp_ratio)
+            text = f"階層の区切り。パーティHP {info['party_hp_ratio']:.0%}"
+            self.screen.blit(self.font.render(text, True, PARCHMENT), (262, 300))
+            for label, rect in self.boundary_buttons():
+                pygame.draw.rect(self.screen, CARD, rect, border_radius=8)
+                pygame.draw.rect(self.screen, ACCENT, rect, 2, border_radius=8)
+                rendered = self.font.render(label, True, PARCHMENT)
+                self.screen.blit(rendered, rendered.get_rect(center=rect.center))
+        else:
+            town = self.game.town
+            text = (f"街の資産: 通貨{town.currency} 素材{town.materials} "
+                    f"経験値{town.experience} アイテム{len(self.game.inventory)}")
+            self.screen.blit(self.font.render(text, True, PARCHMENT), (24, 240))
+            self.screen.blit(self.font_small.render("Escで終了", True, MUTED), (24, 290))
+        pygame.display.flip()
+
     # ---------- loop ----------
     async def run(self, screenshot: str | None = None) -> None:
         clock = pygame.time.Clock()
@@ -294,6 +443,12 @@ class App:
                 if self.enemy_timer >= 0.7:
                     self.enemy_timer = 0.0
                     self.battle.enemy_act(actor)
+            if (self.state == "battle" and self.battle.finished
+                    and self.pending_place is not None):
+                self.enemy_timer += dt
+                if self.enemy_timer >= 1.2:
+                    self.enemy_timer = 0.0
+                    self.on_battle_finished()
             self.draw()
             if screenshot:
                 pygame.image.save(self.screen, screenshot)
@@ -310,7 +465,7 @@ def main() -> None:
     args = parser.parse_args()
     if args.screenshot:
         os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
-    app = App(demo=args.demo)
+    app = App(demo=args.demo, battle_only=args.demo)
     asyncio.run(app.run(screenshot=args.screenshot))
 
 
