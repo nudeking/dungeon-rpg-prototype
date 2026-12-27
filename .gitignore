@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+*.pyc
+prototype.zip
+CHATGPT_REVIEW_PACK*.md
+.DS_Store
+
+prototype/demo.png
