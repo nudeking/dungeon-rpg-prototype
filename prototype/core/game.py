@@ -1,0 +1,163 @@
+"""Full loop: route -> battle/event -> loot -> return decision -> town.
+
+Connects expedition, battle, board and equipment into one playable
+vertical slice (level 1 priority from the 3rd ChatGPT review round).
+Party HP carries between battles; loot is unconfirmed until return.
+"""
+from __future__ import annotations
+
+import random
+from dataclasses import dataclass, field
+
+from .battle import Battle
+from .board import Board, generate_board_item
+from .content import sample_party
+from .equipment import generate_equipment
+from .expedition import Expedition, Loot
+from .simulate import choose_action, enemy_group
+
+CONDITIONS = ["雑魚集団", "状態異常敵", "硬い単体", "状態耐性"]
+
+
+@dataclass
+class Game:
+    seed: int = 20261228
+    town: Loot = field(default_factory=Loot)
+    inventory: list = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        self.party = sample_party()
+        self.board = Board(
+            slots=[generate_board_item(self.seed + i) for i in range(6)]
+        )
+        self.rng = random.Random(self.seed)
+        self.pending_items: list = []  # unconfirmed until return
+        self.last_battle_result = None
+
+    @property
+    def party_hp_ratio(self) -> float:
+        return sum(p.hp for p in self.party) / sum(p.max_hp for p in self.party)
+
+    def _reset_for_battle(self) -> None:
+        for member in self.party:
+            member.cooldowns.clear()
+            member.active_status.clear()
+            member.buildup.clear()
+            member.defending = False
+
+    def _fight(self, floor: int, enemy_scale: float) -> bool:
+        self._reset_for_battle()
+        condition = CONDITIONS[self.rng.randrange(len(CONDITIONS))]
+        enemies = enemy_group(condition)
+        # Simulation enemies are tuned for a single battle; an expedition
+        # is attrition across up to 18 places, so scale them down here.
+        # Auto-play check: scale 1.0 wiped 80%, 0.45 is the working point.
+        scale = enemy_scale * 0.45
+        for enemy in enemies:
+            enemy.max_hp = round(enemy.max_hp * (1 + floor * 0.35) * scale)
+            enemy.hp = enemy.max_hp
+            enemy.attack = round(enemy.attack * (1 + floor * 0.2) * scale)
+        battle = Battle(self.party, enemies, frames=self.board.frames(),
+                        seed=self.rng.randrange(10**6))
+        guard = 0
+        while not battle.finished and battle.turn <= 30 and guard < 500:
+            actor = battle.current
+            if actor is None:
+                break
+            if actor.side == "enemy":
+                battle.enemy_act(actor)
+            else:
+                skill, target = choose_action(battle, actor, "reaction", "A_粉砕")
+                battle.act(actor, skill, target)
+            guard += 1
+        if battle.finished == "victory":
+            self.last_battle_result = "victory"
+            for member in self.party:
+                if not member.alive:
+                    member.hp = round(member.max_hp * 0.25)  # revive after victory
+            return True
+        self.last_battle_result = "wipe" if all(
+            not p.alive for p in self.party) else "timeout"
+        return False
+
+    def _loot_for(self, kind: str, floor: int) -> Loot:
+        base = 1 + floor * 2  # deeper floors must pay for the risk
+        if kind == "elite":
+            return Loot(currency=40 * base, materials=3 * base,
+                        experience=60 * base, items=1)
+        if kind == "treasure":
+            return Loot(currency=50 * base, materials=2 * base, items=1)
+        if kind == "event":
+            return Loot(currency=15 * base, experience=20 * base)
+        return Loot(currency=20 * base, materials=1 * base,
+                    experience=40 * base, items=1 if self.rng.random() < 0.4 else 0)
+
+    def run_auto_expedition(
+        self, return_hp_threshold: float = 0.35, enemy_scale: float = 1.0
+    ) -> dict:
+        expedition = Expedition(seed=self.rng.randrange(10**6))
+        places_visited = 0
+        outcome = None
+        while outcome is None:
+            if expedition.floor_index >= 3:
+                expedition.return_home()
+                outcome = "returned"
+                break
+            if expedition.step_index == 0 and expedition.floor_index > 0:
+                if self.party_hp_ratio < return_hp_threshold:
+                    expedition.return_home()
+                    outcome = "returned"
+                    break
+            choices = expedition.current_choices
+            # Prefer reward when healthy, safety when hurt.
+            if self.party_hp_ratio < 0.45:
+                order = ["rest", "event", "treasure", "battle", "unknown", "elite"]
+            else:
+                order = ["elite", "treasure", "battle", "unknown", "event", "rest"]
+            index = min(range(len(choices)),
+                        key=lambda i: order.index(choices[i].kind))
+            place = choices[index]
+            floor = expedition.floor_index
+            places_visited += 1
+            if place.kind in {"battle", "elite", "unknown"}:
+                if not self._fight(floor, enemy_scale):
+                    if all(not p.alive for p in self.party):
+                        expedition.wipe()
+                        outcome = "wiped"
+                        break
+                    expedition.choose(index, Loot())
+                    continue
+                loot = self._loot_for(place.kind, floor)
+            elif place.kind == "rest":
+                for member in self.party:
+                    if member.alive:
+                        member.hp = min(member.max_hp,
+                                        member.hp + round(member.max_hp * 0.3))
+                loot = Loot()
+            else:
+                loot = self._loot_for(place.kind, floor)
+            if loot.items:
+                self.pending_items.append(
+                    generate_equipment(self.rng.randrange(10**6),
+                                       "weapon", floor + 1)
+                )
+            expedition.choose(index, loot)
+            if (expedition.step_index != 0
+                    and self.party_hp_ratio < 0.15
+                    and return_hp_threshold > 0):
+                expedition.emergency_return()
+                outcome = "emergency"
+        # Items confirm only on return; emergency keeps ceil(half).
+        if outcome == "returned":
+            self.inventory.extend(self.pending_items)
+        elif outcome == "emergency":
+            keep = -(-len(self.pending_items) // 2)
+            self.inventory.extend(self.pending_items[:keep])
+        self.pending_items = []
+        self.town.add(expedition.confirmed)
+        return {
+            "outcome": outcome,
+            "places_visited": places_visited,
+            "party_hp_ratio": self.party_hp_ratio,
+            "confirmed": expedition.confirmed,
+        }
