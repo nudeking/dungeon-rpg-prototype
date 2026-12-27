@@ -83,3 +83,48 @@ def sample_enemies() -> list[Combatant]:
         ],
     )
     return [skeleton, spider, cultist]
+
+
+def mercenary(pattern: str) -> Combatant:
+    """Mercenary patterns for sideways evaluation (same skill budget)."""
+    if pattern == "爆発役":
+        return Combatant(
+            id="bomber", name="傭兵・爆発役", side="party", row="back",
+            max_hp=115, attack=24, speed=10, kind="mage",
+            element="fire", tags=(), basic_buildup={Status.BURN: 70},
+            skills=[
+                Skill("ignite", "点火", power=22, element="fire",
+                      buildup={Status.BURN: 100}, cooldown=2,
+                      description="炎上を確定で付ける。毒で爆発"),
+                Skill("venom_mist", "毒霧", power=18, element="poison",
+                      buildup={Status.POISON: 100}, cooldown=2,
+                      description="毒を付ける。炎上中なら爆発"),
+            ],
+        )
+    if pattern == "連鎖役":
+        return Combatant(
+            id="chainer", name="傭兵・連鎖役", side="party", row="back",
+            max_hp=110, attack=23, speed=13, kind="gunner",
+            element="lightning", tags=("shot",),
+            basic_buildup={Status.BLEED: 60},
+            skills=[
+                Skill("rend_shot", "裂傷弾", power=20, tags=("shot",),
+                      buildup={Status.BLEED: 100}, cooldown=2,
+                      description="出血を確定で付ける"),
+                Skill("arc", "放電", power=24, element="lightning",
+                      cooldown=1, description="雷。出血中の敵に連鎖"),
+            ],
+        )
+    if pattern == "守護役":
+        return Combatant(
+            id="guardian", name="傭兵・守護役", side="party", row="front",
+            max_hp=200, attack=24, speed=8, kind="hammer",
+            tags=("blunt",),
+            skills=[
+                Skill("shield_bash", "盾撃", power=26, tags=("blunt",),
+                      cooldown=1, description="打撃。凍結中の敵に粉砕"),
+                Skill("mend", "応急手当", heal=40, scope="ally", cooldown=2,
+                      description="味方1人を少し回復"),
+            ],
+        )
+    raise ValueError(pattern)
