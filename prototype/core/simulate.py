@@ -106,9 +106,14 @@ def choose_action(
 
 
 def run_battle(build: str, condition: str, policy: str, seed: int,
-               disable_reactions: bool = False) -> dict:
+               disable_reactions: bool = False,
+               party_suffixes: list[str] | None = None) -> dict:
+    party = sample_party()
+    for member, suffix_id in zip(party, party_suffixes or []):
+        if suffix_id:
+            member.suffixes.append(suffix_id)
     battle = Battle(
-        sample_party(), enemy_group(condition),
+        party, enemy_group(condition),
         frames=BUILDS[build], seed=seed, disable_reactions=disable_reactions,
     )
     guard = 0

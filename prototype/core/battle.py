@@ -86,6 +86,8 @@ class Combatant:
     cooldowns: dict[str, int] = field(default_factory=dict)
     defending: bool = False
     buildup_resist: float = 1.0  # <1.0 means status build-up lands slower
+    suffixes: list[str] = field(default_factory=list)  # equipped suffix ids
+    equipped: dict = field(default_factory=dict)  # slot -> Equipment
 
     def __post_init__(self) -> None:
         self.hp = self.max_hp
@@ -157,7 +159,7 @@ class Battle:
         self.turn = 1
         self.finished: str | None = None  # victory / defeat / fled
         self._reactions_this_turn: set[tuple[str, str]] = set()
-        self.stats = {"damage_to_enemies": 0, "reaction_damage": 0}
+        self.stats = {"damage_to_enemies": 0, "reaction_damage": 0, "suffix_triggers": {}}
         self.order: list[Combatant] = []
         self._order_index = 0
         self._start_round()
@@ -200,6 +202,10 @@ class Battle:
             self.turn += 1
             self._start_round()
 
+    def _suffix_trigger(self, suffix_id: str) -> None:
+        triggers = self.stats["suffix_triggers"]
+        triggers[suffix_id] = triggers.get(suffix_id, 0) + 1
+
     def _say(self, text: str, kind: str = "info") -> None:
         self.log.append(Event(text, kind))
 
@@ -207,6 +213,8 @@ class Battle:
     def predict(self, actor: Combatant, skill: Skill) -> tuple[int, int]:
         """(normal, critical) predicted damage before enemy defence."""
         dmg = skill.power * self.frames.base_mult()
+        if "low_hp_power" in actor.suffixes and actor.hp <= actor.max_hp * 0.5:
+            dmg *= 1.3
         if skill.element:
             dmg *= self.frames.element_mult()
         return round(dmg), round(dmg * 1.5)
@@ -307,6 +315,16 @@ class Battle:
 
         name = REACTION_NAMES[reaction]
         base = self._reaction_damage(reaction)
+        if reaction == "chain" and "bleed_lightning_chain" in actor.suffixes:
+            base *= 1.5
+        if "reaction_cd" in actor.suffixes:
+            # Cap: at most one cooldown reduction per actor per turn.
+            key = ("cd", actor.id)
+            if key not in self._reactions_this_turn:
+                self._reactions_this_turn.add(key)
+                self._suffix_trigger("reaction_cd")
+                for skill_id in list(actor.cooldowns):
+                    actor.cooldowns[skill_id] = max(0, actor.cooldowns[skill_id] - 1)
         self._say(f"反応「{name}」！", "reaction")
         if reaction == "explosion":
             for enemy in self.enemies if target.side == "enemy" else self.party:
@@ -357,7 +375,23 @@ class Battle:
                 self._check_reactions(actor, skill, target)
             if target.alive:
                 self._deal_damage(target, critical if crit else normal, skill.name)
-                self._apply_buildup(target, skill.buildup)
+                buildup = dict(skill.buildup)
+                # Suffix effects that connect statuses (direction changers).
+                if ("freeze_shot_bleed" in actor.suffixes
+                        and Status.FREEZE in target.active_status
+                        and "shot" in skill.tags):
+                    buildup[Status.BLEED] = buildup.get(Status.BLEED, 0) + 60
+                    self._suffix_trigger("freeze_shot_bleed")
+                if ("burn_blunt_poison" in actor.suffixes
+                        and Status.BURN in target.active_status
+                        and "blunt" in skill.tags):
+                    buildup[Status.POISON] = buildup.get(Status.POISON, 0) + 60
+                    self._suffix_trigger("burn_blunt_poison")
+                if "status_buildup_bonus" in actor.suffixes and target.active_status:
+                    self._suffix_trigger("status_buildup_bonus")
+                    for status in list(buildup):
+                        buildup[status] += 30
+                self._apply_buildup(target, buildup)
         else:
             self._say(f"{actor.name}の{skill.name}", "info")
             self._apply_buildup(target, skill.buildup)
