@@ -171,6 +171,7 @@ class Battle:
         self.order = sorted(everyone, key=lambda c: -c.speed)
         self._order_index = 0
         self._reactions_this_turn.clear()
+        self.stats["covers"] = 0
 
     @property
     def current(self) -> Combatant | None:
@@ -364,6 +365,20 @@ class Battle:
             target.hp += healed
             self._say(f"{actor.name}の{skill.name}：{target.name}が{healed}回復", "heal")
         elif skill.power > 0:
+            # Guardian cover: single-target attacks on allies are taken by
+            # a front-row guardian (max 1 per turn, damage reduced 15%).
+            cover_factor = 1.0
+            if actor.side == "enemy" and target.side == "party":
+                guardian = next(
+                    (c for c in self.party
+                     if c.alive and c is not target
+                     and c.pattern_id == "守護役" and c.row == "front"),
+                    None)
+                if guardian is not None and self.stats.get("covers", 0) < 1:
+                    self.stats["covers"] = self.stats.get("covers", 0) + 1
+                    self._say(f"{guardian.name}が{target.name}を庇った", "system")
+                    target = guardian
+                    cover_factor = 0.85
             crit = self.rng.random() < 0.10
             normal, critical = self.predict(actor, skill)
             self._say(
@@ -375,7 +390,7 @@ class Battle:
             if not self.disable_reactions:
                 self._check_reactions(actor, skill, target)
             if target.alive:
-                self._deal_damage(target, critical if crit else normal, skill.name)
+                self._deal_damage(target, (critical if crit else normal) * cover_factor, skill.name)
                 buildup = dict(skill.buildup)
                 # Suffix effects that connect statuses (direction changers).
                 if ("freeze_shot_bleed" in actor.suffixes
