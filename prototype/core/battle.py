@@ -87,6 +87,7 @@ class Combatant:
     defending: bool = False
     buildup_resist: float = 1.0  # <1.0 means status build-up lands slower
     suffixes: list[str] = field(default_factory=list)  # equipped suffix ids
+    pattern_id: str = ""  # mercenary pattern, independent of display name
     equipped: dict = field(default_factory=dict)  # slot -> Equipment
 
     def __post_init__(self) -> None:

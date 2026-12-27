@@ -24,7 +24,7 @@ def sample_party() -> list[Combatant]:
         ],
     )
     crusher = Combatant(
-        id="crusher", name="傭兵・粉砕役", side="party", row="front",
+        id="crusher", name="傭兵・粉砕役", pattern_id="粉砕役", side="party", row="front",
         max_hp=170, attack=30, speed=9, kind="hammer",
         tags=("blunt",),
         skills=[
@@ -35,7 +35,7 @@ def sample_party() -> list[Combatant]:
         ],
     )
     applier = Combatant(
-        id="applier", name="傭兵・付与役", side="party", row="back",
+        id="applier", name="傭兵・付与役", pattern_id="付与役", side="party", row="back",
         max_hp=110, attack=22, speed=11, kind="mage",
         element="ice", tags=(),
         basic_buildup={Status.FREEZE: 70},
@@ -48,7 +48,7 @@ def sample_party() -> list[Combatant]:
         ],
     )
     healer = Combatant(
-        id="healer", name="傭兵・回復役", side="party", row="back",
+        id="healer", name="傭兵・回復役", pattern_id="回復役", side="party", row="back",
         max_hp=115, attack=18, speed=12, kind="priest",
         tags=("blunt",),
         skills=[
@@ -89,7 +89,7 @@ def mercenary(pattern: str) -> Combatant:
     """Mercenary patterns for sideways evaluation (same skill budget)."""
     if pattern == "爆発役":
         return Combatant(
-            id="bomber", name="傭兵・爆発役", side="party", row="back",
+            id="bomber", name="傭兵・爆発役", pattern_id="爆発役", side="party", row="back",
             max_hp=115, attack=24, speed=10, kind="mage",
             element="fire", tags=(), basic_buildup={Status.BURN: 70},
             skills=[
@@ -103,7 +103,7 @@ def mercenary(pattern: str) -> Combatant:
         )
     if pattern == "連鎖役":
         return Combatant(
-            id="chainer", name="傭兵・連鎖役", side="party", row="back",
+            id="chainer", name="傭兵・連鎖役", pattern_id="連鎖役", side="party", row="back",
             max_hp=110, attack=23, speed=13, kind="gunner",
             element="lightning", tags=("shot",),
             basic_buildup={Status.BLEED: 60},
@@ -117,7 +117,7 @@ def mercenary(pattern: str) -> Combatant:
         )
     if pattern == "守護役":
         return Combatant(
-            id="guardian", name="傭兵・守護役", side="party", row="front",
+            id="guardian", name="傭兵・守護役", pattern_id="守護役", side="party", row="front",
             max_hp=200, attack=24, speed=8, kind="hammer",
             tags=("blunt",),
             skills=[

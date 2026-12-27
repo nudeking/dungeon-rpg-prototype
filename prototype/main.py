@@ -20,6 +20,7 @@ import pygame
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core.battle import Battle, Combatant, Skill  # noqa: E402
 from core.content import sample_enemies, sample_party  # noqa: E402
+from core.events import EVENTS, apply_choice, choices_for  # noqa: E402
 from core.expedition import Expedition, Loot  # noqa: E402
 from core.game import Game  # noqa: E402
 from core.simulate import enemy_group  # noqa: E402
@@ -130,6 +131,22 @@ class App:
                     self.choose_place(i)
                     return
             return
+        if self.state == "event":
+            choices = choices_for(self.current_event, self.game.party,
+                                  self.expedition.unconfirmed)
+            for choice, rect in zip(choices, self.event_rects(len(choices))):
+                if rect.collidepoint(pos):
+                    before = self.expedition.unconfirmed
+                    after, message = apply_choice(
+                        self.current_event, choice, self.game.party, before)
+                    delta = Loot(currency=after.currency - before.currency,
+                                 materials=after.materials - before.materials,
+                                 experience=after.experience - before.experience,
+                                 items=after.items - before.items)
+                    self.message = message
+                    self.complete_place(delta)
+                    return
+            return
         if self.state == "boundary":
             for label, rect in self.boundary_buttons():
                 if rect.collidepoint(pos):
@@ -160,6 +177,9 @@ class App:
         choices = self.expedition.current_choices
         return [pygame.Rect(212 + i * 220, 240, 200, 150) for i in range(len(choices))]
 
+    def event_rects(self, count: int) -> list[pygame.Rect]:
+        return [pygame.Rect(262, 300 + i * 70, 500, 56) for i in range(count)]
+
     def boundary_buttons(self) -> list[tuple[str, pygame.Rect]]:
         return [("帰還する", pygame.Rect(262, 420, 220, 56)),
                 ("もう1階層潜る", pygame.Rect(542, 420, 220, 56))]
@@ -178,6 +198,10 @@ class App:
             self.battle = Battle(self.game.party, enemies,
                                  frames=self.game.board.frames())
             self.state = "battle"
+        elif place.kind == "event":
+            self.current_event = EVENTS[
+                (self.expedition.floor_index + self.expedition.step_index) % len(EVENTS)]
+            self.state = "event"
         elif place.kind == "rest":
             for member in self.game.party:
                 if member.alive:
@@ -308,7 +332,7 @@ class App:
             self.screen.blit(text, (rect.x + 92, rect.bottom - 26))
 
     def draw(self) -> None:
-        if self.state in {"route", "boundary", "result"}:
+        if self.state in {"route", "boundary", "result", "event"}:
             self.draw_expedition()
             return
         self.screen.fill((24, 21, 18))
@@ -399,6 +423,16 @@ class App:
                                  (rect.x + 16, rect.y + 64))
                 self.screen.blit(self.font_small.render(place.reward_tendency, True, MUTED),
                                  (rect.x + 16, rect.y + 96))
+        elif self.state == "event":
+            event = self.current_event
+            self.screen.blit(self.font_big.render(event.title, True, ACCENT), (262, 200))
+            self.screen.blit(self.font.render(event.text, True, PARCHMENT), (262, 250))
+            choices = choices_for(event, self.game.party, self.expedition.unconfirmed)
+            for choice, rect in zip(choices, self.event_rects(len(choices))):
+                pygame.draw.rect(self.screen, CARD, rect, border_radius=8)
+                pygame.draw.rect(self.screen, CARD_EDGE, rect, 2, border_radius=8)
+                rendered = self.font_small.render(choice.label, True, PARCHMENT)
+                self.screen.blit(rendered, (rect.x + 16, rect.y + 18))
         elif self.state == "boundary":
             info = exp.boundary_info(self.game.party_hp_ratio)
             text = f"階層の区切り。パーティHP {info['party_hp_ratio']:.0%}"
