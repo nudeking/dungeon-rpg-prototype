@@ -53,3 +53,12 @@ class TestLoopIntegrity(unittest.TestCase):
         won = game._fight(floor=0, enemy_scale=0.2)
         self.assertTrue(won)
         self.assertGreaterEqual(game.party[1].hp, round(game.party[1].max_hp * 0.25))
+
+
+class TestTownReturn(unittest.TestCase):
+    def test_return_to_town_heals_party(self):
+        game = Game()
+        for member in game.party:
+            member.hp = 1
+        game.return_to_town()
+        self.assertTrue(all(m.hp == m.max_hp for m in game.party))

@@ -34,6 +34,13 @@ class Game:
         self.pending_items: list = []  # unconfirmed until return
         self.last_battle_result = None
 
+    def return_to_town(self) -> None:
+        """Free full recovery on return (decision 2026-12-23)."""
+        for member in self.party:
+            member.hp = member.max_hp
+            member.active_status.clear()
+            member.buildup.clear()
+
     @property
     def party_hp_ratio(self) -> float:
         return sum(p.hp for p in self.party) / sum(p.max_hp for p in self.party)

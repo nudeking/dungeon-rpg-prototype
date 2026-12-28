@@ -19,9 +19,10 @@ import pygame
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core.battle import Battle, Combatant, Skill  # noqa: E402
-from core.content import sample_enemies, sample_party  # noqa: E402
+from core.content import mercenary, sample_enemies, sample_party  # noqa: E402
 from core.events import EVENTS, apply_choice, choices_for  # noqa: E402
 from core.expedition import Expedition, Loot  # noqa: E402
+from core.equipment import equip
 from core.game import Game  # noqa: E402
 from core.simulate import enemy_group  # noqa: E402
 
@@ -62,8 +63,9 @@ class App:
         self.font_big = load_font(28)
         self.game = Game()
         self.expedition = Expedition(seed=20261228)
-        self.state = "battle" if battle_only else "route"
-        self.message = "進む場所を選んでください"
+        self.state = "battle" if battle_only else "town"
+        self.message = "街で準備をして潜行しましょう"
+        self.expedition_count = 0
         self.pending_place = None
         self.battle = Battle(sample_party(), sample_enemies())
         self.selected: Skill | None = None
@@ -124,7 +126,42 @@ class App:
             self.battle.flee()
             self.selected = None
 
+    def town_buttons(self):
+        labels = ["潜行開始", "傭兵を入れ替える", "装備を変更する"]
+        return [(label, pygame.Rect(262, 300 + i * 70, 500, 56))
+                for i, label in enumerate(labels)]
+
     def click(self, pos: tuple[int, int]) -> None:
+        if self.state == "result":
+            self.game.return_to_town()
+            self.state = "town"
+            self.message = "街に戻った。全回復した"
+            return
+        if self.state == "town":
+            for label, rect in self.town_buttons():
+                if not rect.collidepoint(pos):
+                    continue
+                if label == "潜行開始":
+                    self.expedition_count += 1
+                    self.expedition = Expedition(
+                        seed=20261228 + self.expedition_count)
+                    self.state = "route"
+                    self.message = "進む場所を選んでください"
+                elif label == "傭兵を入れ替える":
+                    patterns = ["回復役", "爆発役", "連鎖役", "守護役"]
+                    current = self.game.party[3].pattern_id or "回復役"
+                    nxt = patterns[(patterns.index(current) + 1) % len(patterns)]
+                    self.game.party[3] = mercenary(nxt)
+                    self.message = f"4人目を{nxt}に入れ替えた"
+                elif label == "装備を変更する":
+                    if self.game.inventory:
+                        item = self.game.inventory[0]
+                        equip(self.game.party[0], item, self.game.inventory)
+                        self.message = f"主人公に{item.name}を装備した"
+                    else:
+                        self.message = "所持品に装備がない"
+                return
+            return
         if self.state == "route":
             for i, rect in enumerate(self.route_rects()):
                 if rect.collidepoint(pos):
@@ -332,7 +369,7 @@ class App:
             self.screen.blit(text, (rect.x + 92, rect.bottom - 26))
 
     def draw(self) -> None:
-        if self.state in {"route", "boundary", "result", "event"}:
+        if self.state in {"town", "route", "boundary", "result", "event"}:
             self.draw_expedition()
             return
         self.screen.fill((24, 21, 18))
@@ -405,15 +442,28 @@ class App:
         title = f"潜行中  {exp.floor_index + 1}階層目  {exp.step_index + 1}/6場所目"
         if self.state == "result":
             title = "潜行結果"
+        if self.state == "town":
+            title = "街"
         self.screen.blit(self.font_big.render(title, True, PARCHMENT), (24, 24))
         hp = "  ".join(f"{p.name} HP{p.hp}/{p.max_hp}" for p in self.game.party)
         self.screen.blit(self.font_small.render(hp, True, MUTED), (24, 70))
-        loot = exp.unconfirmed
-        loot_text = (f"未確定の戦利品: 通貨{loot.currency} 素材{loot.materials} "
-                     f"経験値{loot.experience} アイテム{loot.items}")
+        if self.state == "town":
+            town = self.game.town
+            loot_text = (f"街の資産: 通貨{town.currency} 素材{town.materials} "
+                         f"経験値{town.experience} 所持品{len(self.game.inventory)}")
+        else:
+            loot = exp.unconfirmed
+            loot_text = (f"未確定の戦利品: 通貨{loot.currency} 素材{loot.materials} "
+                         f"経験値{loot.experience} アイテム{loot.items}")
         self.screen.blit(self.font.render(loot_text, True, ACCENT), (24, 104))
         self.screen.blit(self.font.render(self.message, True, PARCHMENT), (24, 150))
-        if self.state == "route":
+        if self.state == "town":
+            for label, rect in self.town_buttons():
+                pygame.draw.rect(self.screen, CARD, rect, border_radius=8)
+                pygame.draw.rect(self.screen, ACCENT, rect, 2, border_radius=8)
+                rendered = self.font.render(label, True, PARCHMENT)
+                self.screen.blit(rendered, rendered.get_rect(center=rect.center))
+        elif self.state == "route":
             for place, rect in zip(exp.current_choices, self.route_rects()):
                 pygame.draw.rect(self.screen, CARD, rect, border_radius=8)
                 pygame.draw.rect(self.screen, CARD_EDGE, rect, 2, border_radius=8)
@@ -447,7 +497,7 @@ class App:
             text = (f"街の資産: 通貨{town.currency} 素材{town.materials} "
                     f"経験値{town.experience} アイテム{len(self.game.inventory)}")
             self.screen.blit(self.font.render(text, True, PARCHMENT), (24, 240))
-            self.screen.blit(self.font_small.render("Escで終了", True, MUTED), (24, 290))
+            self.screen.blit(self.font_small.render("クリックで街へ戻る", True, MUTED), (24, 290))
         pygame.display.flip()
 
     # ---------- loop ----------
