@@ -44,6 +44,18 @@ class BoardItem:
     reaction: float = 0.0
     suffix: str = ""
     suffix_reaction: str | None = None
+    exchanged: bool = False  # exchanged items cannot be re-exchanged
+
+    def to_dict(self) -> dict:
+        return {"name": self.name, "base": self.base,
+                "element": self.element, "reaction": self.reaction,
+                "suffix": self.suffix,
+                "suffix_reaction": self.suffix_reaction,
+                "exchanged": self.exchanged}
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "BoardItem":
+        return cls(**data)
 
 
 @dataclass

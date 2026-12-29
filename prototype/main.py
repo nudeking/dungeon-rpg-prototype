@@ -19,6 +19,7 @@ import pygame
 sys.path.insert(0, ".")
 from core.auto import auto_act  # noqa: E402
 from core.battle import Battle, Combatant, Skill  # noqa: E402
+from core.ui_text import wrap_text, fit_lines
 from core.content import mercenary, sample_enemies, sample_party  # noqa: E402
 from core.economy import dismantle, exchange, reroll_suffix, take_exchange, upgrade_base  # noqa: E402
 from core.enemies import make_boss, make_enemy_group  # noqa: E402
@@ -191,13 +192,17 @@ class App:
 
     def town_buttons(self):
         labels = ["潜行開始", "ジョブ変更", "傭兵を入れ替える", "酒場",
-                  "装備を変更する", "工房", "編成セット", "記録庫",
+                  "装備を変更する", "工房", "所持品一覧", "ステータス",
+                  "盤", "守護存在", "編成セット", "記録庫",
                   "ヘルプ", "設定"]
-        return [(label, pygame.Rect(162 + (i % 2) * 400, 260 + (i // 2) * 66,
-                                    300, 54))
+        return [(label, pygame.Rect(162 + (i % 2) * 400, 246 + (i // 2) * 56,
+                                    300, 48))
                 for i, label in enumerate(labels)]
 
     def menu_rects(self):
+        if len(self.menu_items) > 10:
+            return [pygame.Rect(212 + (i % 2) * 320, 206 + (i // 2) * 56,
+                                300, 48) for i in range(len(self.menu_items))]
         return [pygame.Rect(212 + (i % 2) * 320, 220 + (i // 2) * 64, 300, 54)
                 for i in range(len(self.menu_items))]
 
@@ -219,11 +224,11 @@ class App:
         if self.state == "town":
             info = (f"Lv{self.game.level} {self.game.job}  {self.game.omen['name']}："
                     f"{self.game.omen['description']}")
-            self.screen.blit(self.font_small.render(info, True, TEAL), (24, 196))
+            self.draw_wrapped(info, self.font_small, TEAL, (24, 196), W - 48, max_lines=1)
             info2 = (f"深さの帯{self.game.depth_band} 危険度{self.game.danger_rank} "
                      f"守護{next(g['name'] for g in GUARDIANS if g['id'] == self.game.guardian_id)} "
                      f"レリック{len(self.game.relic_ids)}個")
-            self.screen.blit(self.font_small.render(info2, True, MUTED), (24, 220))
+            self.draw_wrapped(info2, self.font_small, MUTED, (24, 220), W - 48, max_lines=1)
             for label, rect in self.town_buttons():
                 if not rect.collidepoint(pos):
                     continue
@@ -238,9 +243,10 @@ class App:
                     self.message = "入れ替える傭兵を選んでください"
                 elif label == "装備を変更する":
                     if self.game.inventory:
-                        item = self.game.inventory[0]
-                        equip(self.game.party[0], item, self.game.inventory)
-                        self.message = f"{self.game.party[0].name}に{item.base_name}を装備した"
+                        self.open_menu("装備する相手を選ぶ", [
+                            (member.name, ("equip_member", i))
+                            for i, member in enumerate(self.game.party)]
+                            + [("戻る", ("back", None))])
                     else:
                         self.message = "所持品に装備がない"
                 elif label == "ジョブ変更":
@@ -275,6 +281,37 @@ class App:
                         ("セーブする（潜行中も可）", ("save", None)),
                         ("ロードする", ("load", None)),
                         ("戻る", ("back", None))])
+                elif label == "所持品一覧":
+                    items = []
+                    for member in self.game.party:
+                        for eq in member.equipped.values():
+                            items.append((f"[装備中:{member.name}] {eq.prefix}{eq.base_name}・{eq.suffix}",
+                                          ("info", f"{eq.slot} 基礎性能{eq.base_power} {eq.rarity}")))
+                    for eq in self.game.inventory:
+                        items.append((f"{eq.prefix}{eq.base_name}・{eq.suffix}（{eq.rarity}）",
+                                      ("info", f"{eq.slot} 基礎性能{eq.base_power}")))
+                    if not items:
+                        items = [("所持品はまだない", ("info", "潜行して戦利品を持ち帰ろう"))]
+                    self.open_menu(f"所持品一覧（{len(self.game.inventory)}個）",
+                                   items[:13] + [("戻る", ("back", None))])
+                elif label == "ステータス":
+                    hero = self.game.party[0]
+                    items = [
+                        (f"主人公 Lv{self.game.level} {self.game.job}",
+                         ("info", f"HP{hero.hp}/{hero.max_hp} 攻撃{hero.attack:.0f} 速さ{hero.speed}")),
+                        (f"経験値 {self.game.town.experience}",
+                         ("info", f"特性 {len(self.game.traits)}個 守護とレリック{len(self.game.relic_ids)}個")),
+                        (f"倍率枠 基礎{self.game.board.frames().base:.0f} 属性{self.game.board.frames().element:.0f} 反応{self.game.board.frames().reaction:.0f}",
+                         ("info", "盤6枠の合計倍率")),
+                    ]
+                    for member in self.game.party[1:]:
+                        items.append((f"{member.name} HP{member.hp}/{member.max_hp}",
+                                      ("info", f"攻撃{member.attack:.0f} 速さ{member.speed} {member.row}")))
+                    self.open_menu("ステータス", items + [("戻る", ("back", None))])
+                elif label == "盤":
+                    self.open_board_menu()
+                elif label == "守護存在":
+                    self.open_guardian_menu()
                 elif label == "ヘルプ":
                     self.open_menu("ヘルプ", [
                         ("遊び方", ("info", "街で編成し、潜行して戦利品を持ち帰る")),
@@ -372,6 +409,32 @@ class App:
                 self.selected = None
                 return
 
+
+    def open_board_menu(self) -> None:
+        frames = self.game.board.frames()
+        items = [(f"合計倍率 基礎{frames.base:.0f} 属性{frames.element:.0f} "
+                  f"反応{frames.reaction:.0f}",
+                  ("info", "盤は6枠・各予算60の配分。変更は街でのみ"))]
+        for i, item in enumerate(self.game.board.slots):
+            items.append((
+                f"枠{i + 1} {item.name} 基{item.base:.0f}/属{item.element:.0f}"
+                f"/反{item.reaction:.0f}",
+                ("board_slot", i)))
+        items.append(("戻る", ("back", None)))
+        self.open_menu("盤（入れ替える枠を選ぶ）", items)
+
+    def open_guardian_menu(self) -> None:
+        items = []
+        for g in GUARDIANS:
+            unlocked = g["id"] in self.game.unlocked_guardians
+            mark = "選択中" if g["id"] == self.game.guardian_id else ""
+            label = (f"{g['name']}：{g['description']}{mark}" if unlocked
+                     else f"{g['name']}（未解放）")
+            items.append((label, ("guardian", g["id"]) if unlocked
+                          else ("info", "探索や強敵で解放される")))
+        items.append(("戻る", ("back", None)))
+        self.open_menu("守護存在（1潜行2回）", items)
+
     def handle_menu(self, action) -> None:
         kind, value = action
         game = self.game
@@ -381,6 +444,19 @@ class App:
                 self.state = "town"
             elif kind == "info":
                 self.message = value
+            elif kind == "equip_member":
+                self.equip_target = value
+                self.open_menu("装備を選ぶ", [
+                    (f"{eq.prefix}{eq.base_name}・{eq.suffix}（{eq.slot} 基礎{eq.base_power}）",
+                     ("equip_item", i))
+                    for i, eq in enumerate(game.inventory[:13])]
+                    + [("戻る", ("back", None))])
+            elif kind == "equip_item":
+                item = game.inventory[value]
+                member = game.party[self.equip_target]
+                equip(member, item, game.inventory)
+                self.message = f"{member.name}に{item.base_name}を装備した"
+                self.state = "town"
             elif kind == "job":
                 game.change_job(value)
                 self.message = f"ジョブを{value}に変更した"
@@ -425,9 +501,25 @@ class App:
                     self.message = "所持品に装備がない"
                 self.state = "town"
             elif kind == "guardian_menu":
-                self.open_menu("守護存在", [
-                    (f"{g['name']}：{g['description']}", ("guardian", g["id"]))
-                    for g in GUARDIANS] + [("戻る", ("back", None))])
+                self.open_guardian_menu()
+            elif kind == "board_slot":
+                self.board_slot = value
+                items = [(
+                    f"{item.name} 基{item.base:.0f}/属{item.element:.0f}"
+                    f"/反{item.reaction:.0f} {item.suffix}",
+                    ("board_swap", i))
+                    for i, item in enumerate(game.board_inventory[:12])]
+                if not items:
+                    items = [("予備の盤アイテムがない",
+                              ("info", "探索や強敵、交換で入手できる"))]
+                self.open_menu(f"枠{value + 1}と入れ替える",
+                               items + [("戻る", ("back", None))])
+            elif kind == "board_swap":
+                game.swap_board_item(self.board_slot, value)
+                frames = game.board.frames()
+                self.message = (f"盤を変更した。合計 基礎{frames.base:.0f} "
+                                f"属性{frames.element:.0f} 反応{frames.reaction:.0f}")
+                self.open_board_menu()
             elif kind == "guardian":
                 game.guardian_id = value
                 self.message = "守護存在を変更した"
@@ -557,7 +649,8 @@ class App:
                 self.game.records.see_enemy(enemy.name)
             self.battle = Battle(self.game.party, enemies,
                                  frames=self.game.board.frames())
-            apply_guardian(self.battle, self.game.guardian_id)
+            apply_guardian(self.battle, self.game.guardian_id,
+                           uses=self.game.guardian_uses_left)
             apply_relics(self.battle, self.game.relic_ids)
             self.state = "battle"
         elif place.kind == "event":
@@ -578,6 +671,11 @@ class App:
 
     def complete_place(self, loot: Loot) -> None:
         index, _place = self.pending_place
+        if _place.kind in {"elite", "treasure"}:
+            from core.board import generate_board_item
+            self.game.pending_board_items.append(generate_board_item(
+                index * 31 + self.expedition.floor_index * 7
+                + self.expedition_count))
         if loot.items:
             from core.equipment import generate_equipment
             self.game.pending_items.append(
@@ -597,9 +695,12 @@ class App:
         if outcome == "returned":
             self.expedition.return_home()
             self.game.inventory.extend(self.game.pending_items)
+            self.game.board_inventory.extend(self.game.pending_board_items)
+            self.unlocked_guardian = self.game.unlock_next_guardian()
         elif outcome == "wiped":
             self.expedition.wipe()
         self.game.pending_items = []
+        self.game.pending_board_items = []
         self.pending_place = None
         self.merc_slot: int | None = None
         confirmed_exp = self.expedition.confirmed.experience
@@ -618,8 +719,14 @@ class App:
         self.state = "result"
         self.message = {"returned": "帰還した。戦利品が確定した",
                         "wiped": "全滅した。未確定の戦利品を失った"}[outcome]
+        if getattr(self, "unlocked_guardian", None):
+            from core.guardians import guardian_by_id
+            name = guardian_by_id(self.unlocked_guardian)["name"]
+            self.message += f"。守護存在「{name}」が解放された"
+            self.unlocked_guardian = None
 
     def on_battle_finished(self) -> None:
+        self.game.guardian_uses_left = self.battle.guardian_uses
         for member in self.game.party[1:]:
             if member.pattern_id:
                 self.game.record_mercenary(
@@ -713,6 +820,43 @@ class App:
         else:  # skeleton sword
             pygame.draw.line(self.screen, INK, (cx + 16, base - 44), (cx + 56, base - 84), 5)
 
+    def draw_wrapped_center(self, text, font, color, rect, max_lines=2):
+        lines = fit_lines(text, lambda t: font.size(t)[0], rect.width - 16, max_lines)
+        line_h = font.get_linesize()
+        y = rect.centery - line_h * len(lines) // 2
+        for line in lines:
+            rendered = font.render(line, True, color)
+            self.screen.blit(rendered, rendered.get_rect(center=(rect.centerx, y + line_h // 2)))
+            y += line_h
+
+    def draw_wrapped(self, text, font, color, pos, max_width, max_lines=2):
+        lines = fit_lines(text, lambda t: font.size(t)[0], max_width, max_lines)
+        y = pos[1]
+        for line in lines:
+            self.screen.blit(font.render(line, True, color), (pos[0], y))
+            y += font.get_linesize()
+        return y
+
+    def draw_background(self, name: str) -> bool:
+        if not hasattr(self, "_backgrounds"):
+            self._backgrounds = {}
+        if name not in self._backgrounds:
+            try:
+                image = pygame.image.load(f"assets/bg_{name}.jpg").convert()
+                image = pygame.transform.scale(image, (W, H))
+                dark = pygame.Surface((W, H))
+                dark.fill((0, 0, 0))
+                dark.set_alpha(110)
+                image.blit(dark, (0, 0))
+                self._backgrounds[name] = image
+            except Exception:
+                self._backgrounds[name] = None
+        image = self._backgrounds[name]
+        if image is None:
+            return False
+        self.screen.blit(image, (0, 0))
+        return True
+
     def draw_card(self, rect: pygame.Rect, c: Combatant, targetable: bool = False) -> None:
         current = self.battle.current is c and not self.battle.finished
         pygame.draw.rect(self.screen, CARD, rect, border_radius=8)
@@ -805,8 +949,9 @@ class App:
         lines = self.battle.log[-7:]
         for i, event in enumerate(lines):
             color = ACCENT if event.kind == "reaction" else MUTED
-            text = self.font_small.render(event.text, True, color)
-            self.screen.blit(text, (log_rect.x + 12, log_rect.y + 10 + i * 20))
+            self.draw_wrapped(event.text, self.font_small, color,
+                              (log_rect.x + 12, log_rect.y + 10 + i * 20),
+                              log_rect.width - 24, max_lines=1)
 
         actor = self.battle.current
         if self.battle.finished:
@@ -828,26 +973,22 @@ class App:
             else:
                 guide_lines = [f"[1] {actor.name}の行動を", "下のボタンで選んでください"]
             for i, line in enumerate(guide_lines[:3]):
-                self.screen.blit(
-                    self.font_small.render(
-                        line, True, ACCENT if self.selected else PARCHMENT
-                    ),
-                    (560, 472 + i * 20),
-                )
+                self.draw_wrapped(line, self.font_small,
+                                  ACCENT if self.selected else PARCHMENT,
+                                  (560, 472 + i * 20), 440, max_lines=1)
             for i, (label, rect) in enumerate(self.buttons()):
                 selected = self.selected is not None and label.startswith(self.selected.name)
                 pygame.draw.rect(
                     self.screen, ACCENT if selected else CARD, rect, border_radius=6
                 )
                 pygame.draw.rect(self.screen, CARD_EDGE, rect, 2, border_radius=6)
-                text = self.font_small.render(f"{i + 1}.{label}", True, PARCHMENT)
-                self.screen.blit(
-                    text, text.get_rect(center=rect.center)
-                )
+                self.draw_wrapped_center(f"{i + 1}.{label}", self.font_small,
+                                         PARCHMENT, rect, max_lines=2)
         pygame.display.flip()
 
     def draw_expedition(self) -> None:
         self.screen.fill((24, 21, 18))
+        self.draw_background("town" if self.state in {"town", "menu", "merc_slot", "merc_pattern"} else "dungeon")
         exp = self.expedition
         title = f"潜行中  {exp.floor_index + 1}階層目  {exp.step_index + 1}/6場所目"
         if self.state == "result":
@@ -856,7 +997,7 @@ class App:
             title = "街"
         self.screen.blit(self.font_big.render(title, True, PARCHMENT), (24, 24))
         hp = "  ".join(f"{p.name} HP{p.hp}/{p.max_hp}" for p in self.game.party)
-        self.screen.blit(self.font_small.render(hp, True, MUTED), (24, 70))
+        self.draw_wrapped(hp, self.font_small, MUTED, (24, 70), W - 48, max_lines=1)
         if self.state == "town":
             town = self.game.town
             loot_text = (f"街の資産: 通貨{town.currency} 素材{town.materials} "
@@ -865,42 +1006,38 @@ class App:
             loot = exp.unconfirmed
             loot_text = (f"未確定の戦利品: 通貨{loot.currency} 素材{loot.materials} "
                          f"経験値{loot.experience} アイテム{loot.items}")
-        self.screen.blit(self.font.render(loot_text, True, ACCENT), (24, 104))
-        self.screen.blit(self.font.render(self.message, True, PARCHMENT), (24, 150))
+        self.draw_wrapped(loot_text, self.font, ACCENT, (24, 104), W - 48, max_lines=1)
+        self.draw_wrapped(self.message, self.font, PARCHMENT, (24, 150), W - 48, max_lines=1)
         if self.state == "town":
             info = (f"Lv{self.game.level} {self.game.job}  {self.game.omen['name']}："
                     f"{self.game.omen['description']}")
-            self.screen.blit(self.font_small.render(info, True, TEAL), (24, 196))
+            self.draw_wrapped(info, self.font_small, TEAL, (24, 196), W - 48, max_lines=1)
             info2 = (f"深さの帯{self.game.depth_band} 危険度{self.game.danger_rank} "
                      f"守護{next(g['name'] for g in GUARDIANS if g['id'] == self.game.guardian_id)} "
                      f"レリック{len(self.game.relic_ids)}個")
-            self.screen.blit(self.font_small.render(info2, True, MUTED), (24, 220))
+            self.draw_wrapped(info2, self.font_small, MUTED, (24, 220), W - 48, max_lines=1)
             for label, rect in self.town_buttons():
                 pygame.draw.rect(self.screen, CARD, rect, border_radius=8)
                 pygame.draw.rect(self.screen, ACCENT, rect, 2, border_radius=8)
-                rendered = self.font.render(label, True, PARCHMENT)
-                self.screen.blit(rendered, rendered.get_rect(center=rect.center))
+                self.draw_wrapped_center(label, self.font, PARCHMENT, rect)
         elif self.state == "menu":
             self.screen.blit(self.font_big.render(self.menu_title, True, ACCENT), (212, 180))
             for (label, _action), rect in zip(self.menu_items, self.menu_rects()):
                 pygame.draw.rect(self.screen, CARD, rect, border_radius=8)
                 pygame.draw.rect(self.screen, CARD_EDGE, rect, 2, border_radius=8)
-                rendered = self.font_small.render(label, True, PARCHMENT)
-                self.screen.blit(rendered, rendered.get_rect(center=rect.center))
+                self.draw_wrapped_center(label, self.font_small, PARCHMENT, rect)
         elif self.state == "merc_slot":
             for slot, rect in self.merc_slot_rects():
                 pygame.draw.rect(self.screen, CARD, rect, border_radius=8)
                 pygame.draw.rect(self.screen, ACCENT, rect, 2, border_radius=8)
                 member = self.game.party[slot]
                 label = f"{slot + 1}人目：{member.name}（HP{member.max_hp}）"
-                rendered = self.font.render(label, True, PARCHMENT)
-                self.screen.blit(rendered, rendered.get_rect(center=rect.center))
+                self.draw_wrapped_center(label, self.font, PARCHMENT, rect)
         elif self.state == "merc_pattern":
             for pattern, rect in self.merc_pattern_rects():
                 pygame.draw.rect(self.screen, CARD, rect, border_radius=8)
                 pygame.draw.rect(self.screen, ACCENT, rect, 2, border_radius=8)
-                rendered = self.font.render(pattern, True, PARCHMENT)
-                self.screen.blit(rendered, rendered.get_rect(center=rect.center))
+                self.draw_wrapped_center(pattern, self.font, PARCHMENT, rect)
         elif self.state == "route":
             # Dark route map: whole floor graph, selectable nodes lit.
             floor = exp.floors[exp.floor_index]
@@ -943,13 +1080,13 @@ class App:
         elif self.state == "event":
             event = self.current_event
             self.screen.blit(self.font_big.render(event.title, True, ACCENT), (262, 200))
-            self.screen.blit(self.font.render(event.text, True, PARCHMENT), (262, 250))
+            self.draw_wrapped(event.text, self.font, PARCHMENT, (262, 250), 500, max_lines=2)
             choices = choices_for(event, self.game.party, self.expedition.unconfirmed)
             for choice, rect in zip(choices, self.event_rects(len(choices))):
                 pygame.draw.rect(self.screen, CARD, rect, border_radius=8)
                 pygame.draw.rect(self.screen, CARD_EDGE, rect, 2, border_radius=8)
-                rendered = self.font_small.render(choice.label, True, PARCHMENT)
-                self.screen.blit(rendered, (rect.x + 16, rect.y + 18))
+                self.draw_wrapped(choice.label, self.font_small, PARCHMENT,
+                                  (rect.x + 16, rect.y + 8), rect.width - 32, max_lines=2)
         elif self.state == "boundary":
             info = exp.boundary_info(self.game.party_hp_ratio)
             text = f"階層の区切り。パーティHP {info['party_hp_ratio']:.0%}"
@@ -957,8 +1094,7 @@ class App:
             for label, rect in self.boundary_buttons():
                 pygame.draw.rect(self.screen, CARD, rect, border_radius=8)
                 pygame.draw.rect(self.screen, ACCENT, rect, 2, border_radius=8)
-                rendered = self.font.render(label, True, PARCHMENT)
-                self.screen.blit(rendered, rendered.get_rect(center=rect.center))
+                self.draw_wrapped_center(label, self.font, PARCHMENT, rect)
         else:
             town = self.game.town
             text = (f"街の資産: 通貨{town.currency} 素材{town.materials} "

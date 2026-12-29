@@ -12,7 +12,9 @@ from dataclasses import asdict
 from .content import mercenary, sample_party
 from .equipment import Equipment
 from .expedition import Expedition, Loot, Place
+from .board import BoardItem
 from .game import Game
+from .guardians import migrate_guardian_id
 from .records import Records
 
 SAVE_VERSION = 1
@@ -56,6 +58,10 @@ def save_game(game: Game, expedition: Expedition | None = None) -> str:
         "party_patterns": [p.pattern_id for p in game.party],
         "job": game.job,
         "guardian_id": game.guardian_id,
+        "unlocked_guardians": game.unlocked_guardians,
+        "guardian_uses_left": game.guardian_uses_left,
+        "board": [i.to_dict() if i else None for i in game.board.slots],
+        "board_inventory": [i.to_dict() for i in game.board_inventory],
         "relic_ids": game.relic_ids,
         "depth_band": game.depth_band,
         "danger_rank": game.danger_rank,
@@ -98,7 +104,21 @@ def import_save(text: str):
     game.party = party
     if data.get("job"):
         game.change_job(data["job"])
-    game.guardian_id = data.get("guardian_id", game.guardian_id)
+    game.guardian_id = migrate_guardian_id(
+        data.get("guardian_id", game.guardian_id))
+    if data.get("unlocked_guardians"):
+        game.unlocked_guardians = [migrate_guardian_id(g)
+                                   for g in data["unlocked_guardians"]]
+    if game.guardian_id not in game.unlocked_guardians:
+        game.unlocked_guardians.append(game.guardian_id)
+    game.guardian_uses_left = data.get("guardian_uses_left",
+                                       game.guardian_uses_left)
+    if data.get("board"):
+        game.board.slots = [BoardItem.from_dict(d) if d else None
+                            for d in data["board"]]
+    if data.get("board_inventory") is not None:
+        game.board_inventory = [BoardItem.from_dict(d)
+                                for d in data["board_inventory"]]
     game.relic_ids = data.get("relic_ids", [])
     game.depth_band = data.get("depth_band", 1)
     game.danger_rank = data.get("danger_rank", 0)

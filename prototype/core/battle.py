@@ -164,6 +164,8 @@ class Battle:
                       "reactions": 0}
         self.guardian_id = ""
         self.guardian_uses = 0
+        self.next_reaction_mult = 1.0  # 届いてほしい願い
+        self.enemy_delay = False  # 支配したい願い
         self.order: list[Combatant] = []
         self._order_index = 0
         self._start_round()
@@ -171,7 +173,11 @@ class Battle:
     # ---------- turn order ----------
     def _start_round(self) -> None:
         everyone = [c for c in self.party + self.enemies if c.alive]
-        self.order = sorted(everyone, key=lambda c: -c.speed)
+        if self.enemy_delay:
+            self.order = sorted(everyone,
+                                key=lambda c: (c.side != "party", -c.speed))
+        else:
+            self.order = sorted(everyone, key=lambda c: -c.speed)
         self._order_index = 0
         self._reactions_this_turn.clear()
         self.stats["covers"] = 0
@@ -319,7 +325,8 @@ class Battle:
             target.active_status.pop(status, None)
 
         name = REACTION_NAMES[reaction]
-        base = self._reaction_damage(reaction)
+        base = self._reaction_damage(reaction) * self.next_reaction_mult
+        self.next_reaction_mult = 1.0
         if reaction == "chain" and "bleed_lightning_chain" in actor.suffixes:
             base *= 1.5
         if "reaction_cd" in actor.suffixes:
@@ -456,27 +463,64 @@ class Battle:
         self._advance(actor)
 
     def use_guardian(self, actor: Combatant) -> bool:
-        """Guardian trump card: party-wide shared uses (decision)."""
+        """Guardian intervention: twice per expedition, no extra cost.
+
+        Effects are battlefield interventions only; rule-changing is
+        the relics' job (decision ch.34).
+        """
         if not self.guardian_id or self.guardian_uses <= 0 or self.finished:
             return False
         self.guardian_uses -= 1
-        if self.guardian_id == "flame_wish":
-            self._say("守護「炎の願い」！", "reaction")
-            for enemy in self.enemies:
-                if enemy.alive:
-                    self._deal_damage(enemy, 30 * self.frames.element_mult(),
-                                      "炎の願い")
-                    self._apply_buildup(enemy, {Status.BURN: 100})
-        elif self.guardian_id == "frost_wish":
-            self._say("守護「氷の願い」！", "reaction")
-            for enemy in self.enemies:
-                if enemy.alive:
-                    self._apply_buildup(enemy, {Status.FREEZE: 100})
-        else:  # mend_wish
-            self._say("守護「癒しの願い」！", "heal")
+        gid = self.guardian_id
+        if gid == "wish_protect":
+            self._say("守護「守りたい願い」！", "system")
             for member in self.party:
                 if member.alive:
-                    member.hp = min(member.max_hp, member.hp + 60)
+                    member.defending = True
+        elif gid == "wish_revenge":
+            self._say("守護「許せない願い」！", "reaction")
+            missing = sum(m.max_hp - m.hp for m in self.party)
+            damage = (20 + missing * 0.25) * self.frames.base_mult()
+            for enemy in self.enemies:
+                if enemy.alive:
+                    self._deal_damage(enemy, damage, "報復")
+        elif gid == "wish_reach":
+            self._say("守護「届いてほしい願い」！次の反応が強くなる", "reaction")
+            self.next_reaction_mult = 2.0
+        elif gid == "wish_dominate":
+            self._say("守護「支配したい願い」！敵の動きが鈍る", "system")
+            self.enemy_delay = True
+            remaining = self.order[self._order_index + 1:]
+            self.order = (self.order[:self._order_index + 1]
+                          + sorted(remaining,
+                                   key=lambda c: (c.side != "party", -c.speed)))
+        elif gid == "wish_freedom":
+            self._say("守護「自由になりたい願い」！", "heal")
+            for member in self.party:
+                member.active_status.clear()
+                member.buildup.clear()
+        elif gid == "wish_connect":
+            self._say("守護「つながりたい願い」！", "heal")
+            for member in self.party:
+                if member.alive:
+                    member.hp = min(member.max_hp, member.hp + 35)
+                    for skill_id in list(member.cooldowns):
+                        member.cooldowns[skill_id] = max(
+                            0, member.cooldowns[skill_id] - 1)
+        elif gid == "wish_know":
+            self._say("守護「知りたい願い」！敵の弱点が見えた", "system")
+            for enemy in self.enemies:
+                if enemy.alive:
+                    enemy.buildup_resist = max(enemy.buildup_resist, 1.3)
+        elif gid == "wish_reclaim":
+            self._say("守護「取り戻したい願い」！", "heal")
+            fallen = [m for m in self.party if not m.alive]
+            if fallen:
+                fallen[0].hp = round(fallen[0].max_hp * 0.5)
+                self._say(f"{fallen[0].name}が復帰した", "heal")
+            else:
+                for member in self.party:
+                    member.hp = min(member.max_hp, member.hp + 40)
         self._check_end()
         if not self.finished:
             self._advance(actor)
