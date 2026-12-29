@@ -38,6 +38,46 @@ EVENTS = [
 ]
 
 
+# 30 event types in 6 categories (decision 2026-12-28). The first three
+# keep their hand-written choices; the rest use the generic template
+# below, where aptitude still only reduces cost.
+_EVENT_ROWS = [
+    ("collapsed", "障害", "崩れた通路", "瓦礫が通路を塞いでいる。奥に何か光るものが見える。"),
+    ("trader", "取引", "行商人", "迷宮の中で行商人が荷を広げている。"),
+    ("altar", "祭壇", "古い祭壇", "願いの偏りが集まる祭壇。"),
+    ("flooded", "障害", "水没した階段", "冷たい水が階段を覆っている。"),
+    ("locked_gate", "障害", "錆びた門", "門は固く閉ざされている。"),
+    ("gas", "障害", "毒の霧", "甘い匂いの霧が漂っている。"),
+    ("pitfall", "障害", "落とし穴", "床の一部が不自然に新しい。"),
+    ("barricade", "障害", "バリケード", "誰かが通路を塞いでいる。"),
+    ("smuggler", "取引", "密売人", "影の中で男が手招きしている。"),
+    ("wandering_smith", "取引", "放浪の鍛冶屋", "簡素な炉の前で鍛冶屋が座っている。"),
+    ("gambler", "取引", "賭博師", "賽子を転がす音がする。"),
+    ("collector", "取引", "収集家", "装備を買い取りたいと言う。"),
+    ("herbalist", "取引", "薬草売り", "薬草の束を抱えた老婆がいる。"),
+    ("wish_altar", "祭壇", "願いの祭壇", "願いが偏って集まっている。"),
+    ("blood_altar", "祭壇", "血の祭壇", "赤い染みが残っている。"),
+    ("mirror_altar", "祭壇", "鏡の祭壇", "鏡面に自分の姿が映らない。"),
+    ("flame_altar", "祭壇", "炎の祭壇", "消えない炎が揺れている。"),
+    ("frost_altar", "祭壇", "氷の祭壇", "冷気が足元を這う。"),
+    ("lost_mercenary", "遭遇", "迷子の傭兵", "傷ついた傭兵が座り込んでいる。"),
+    ("rival_party", "遭遇", "同業者の一行", "別の探索者たちと鉢合わせた。"),
+    ("ghost", "遭遇", "亡霊", "何かを訴えるように佇んでいる。"),
+    ("beast", "遭遇", "傷ついた獣", "獣がこちらを見ている。"),
+    ("child_voice", "遭遇", "子供の声", "奥から声が聞こえる。"),
+    ("treasure_room", "発見", "隠し部屋", "壁の向こうに空間がある。"),
+    ("old_map", "発見", "古い地図", "壁に地図が刻まれている。"),
+    ("spring", "発見", "清らかな泉", "水面が静かに光っている。"),
+    ("library", "発見", "崩れた書庫", "焼けた本が散らばっている。"),
+    ("armory", "発見", "武器庫の残骸", "錆びた武器が並んでいる。"),
+    ("campfire", "休息", "焚き火の跡", "まだ温かい灰が残っている。"),
+    ("safe_room", "休息", "安全な小部屋", "扉がしっかり閉まる部屋だ。"),
+]
+EVENT_TYPES = [Event(*row) for row in _EVENT_ROWS]
+_APTITUDE = {"障害": "粉砕役", "祭壇": "回復役", "遭遇": "鼓舞役",
+             "発見": "付与役", "取引": "変換役", "休息": "守護役"}
+
+
 def _has_pattern(party, pattern: str) -> bool:
     return any(getattr(member, "pattern_id", "") == pattern
                or pattern in member.name for member in party)
@@ -73,6 +113,17 @@ def choices_for(event: Event, party, loot: Loot) -> list[Choice]:
                 "offer", "素材を捧げる（素材-3、全員HP40%回復）",
                 heal_ratio=0.4, loot=Loot(materials=-3)))
         choices.append(Choice("ignore", "無視して進む"))
+    else:
+        aptitude = _APTITUDE.get(event.category, "")
+        cost = 5 if _has_pattern(party, aptitude) else 12
+        choices.append(Choice(
+            "engage", f"踏み込む（全員HP-{cost}、戦利品を得る）",
+            hp_cost=cost, loot=Loot(currency=50, materials=2, experience=30)))
+        if loot.currency >= 30:
+            choices.append(Choice(
+                "pay", "通貨で解決する（通貨-30、経験値を得る）",
+                currency_cost=30, loot=Loot(experience=40)))
+        choices.append(Choice("pass", "やり過ごす（何も得ない）"))
     return choices
 
 

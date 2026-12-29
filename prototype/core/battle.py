@@ -160,7 +160,10 @@ class Battle:
         self.turn = 1
         self.finished: str | None = None  # victory / defeat / fled
         self._reactions_this_turn: set[tuple[str, str]] = set()
-        self.stats = {"damage_to_enemies": 0, "reaction_damage": 0, "suffix_triggers": {}}
+        self.stats = {"damage_to_enemies": 0, "reaction_damage": 0, "suffix_triggers": {},
+                      "reactions": 0}
+        self.guardian_id = ""
+        self.guardian_uses = 0
         self.order: list[Combatant] = []
         self._order_index = 0
         self._start_round()
@@ -327,11 +330,15 @@ class Battle:
                 self._suffix_trigger("reaction_cd")
                 for skill_id in list(actor.cooldowns):
                     actor.cooldowns[skill_id] = max(0, actor.cooldowns[skill_id] - 1)
+        self.stats["reactions"] += 1
         self._say(f"反応「{name}」！", "reaction")
         if reaction == "explosion":
-            for enemy in self.enemies if target.side == "enemy" else self.party:
+            group = self.enemies if target.side == "enemy" else self.party
+            for enemy in group:
                 if enemy.alive:
                     self._deal_damage(enemy, base, name)
+            # Explosion never triggers another explosion; targets are
+            # fixed at the moment it occurs (cross-review 2026-12-29).
         elif reaction == "chain":
             others = [
                 c
@@ -341,6 +348,14 @@ class Battle:
             self._deal_damage(target, base, name)
             for other in others[:2]:
                 self._deal_damage(other, base * 0.6, name)
+            # Cascade: bleeding neighbours struck by chain arc again,
+            # capped by depth (3) and once-per-enemy-per-turn.
+            for other in others[:2]:
+                if other.alive and Status.BLEED in other.active_status:
+                    self._check_reactions(
+                        actor,
+                        Skill("cascade", "連鎖の連鎖", element="lightning"),
+                        other, depth + 1)
         elif reaction == "melt":
             # Melt does not consume freeze; it extends it and hits moderately.
             target.active_status[Status.FREEZE] = max(
@@ -439,6 +454,33 @@ class Battle:
             "info",
         )
         self._advance(actor)
+
+    def use_guardian(self, actor: Combatant) -> bool:
+        """Guardian trump card: party-wide shared uses (decision)."""
+        if not self.guardian_id or self.guardian_uses <= 0 or self.finished:
+            return False
+        self.guardian_uses -= 1
+        if self.guardian_id == "flame_wish":
+            self._say("守護「炎の願い」！", "reaction")
+            for enemy in self.enemies:
+                if enemy.alive:
+                    self._deal_damage(enemy, 30 * self.frames.element_mult(),
+                                      "炎の願い")
+                    self._apply_buildup(enemy, {Status.BURN: 100})
+        elif self.guardian_id == "frost_wish":
+            self._say("守護「氷の願い」！", "reaction")
+            for enemy in self.enemies:
+                if enemy.alive:
+                    self._apply_buildup(enemy, {Status.FREEZE: 100})
+        else:  # mend_wish
+            self._say("守護「癒しの願い」！", "heal")
+            for member in self.party:
+                if member.alive:
+                    member.hp = min(member.max_hp, member.hp + 60)
+        self._check_end()
+        if not self.finished:
+            self._advance(actor)
+        return True
 
     def flee(self) -> None:
         self.finished = "fled"

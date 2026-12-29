@@ -127,4 +127,103 @@ def mercenary(pattern: str) -> Combatant:
                       description="味方1人を少し回復"),
             ],
         )
+    if pattern == "変換役":
+        return Combatant(
+            id="converter", name="傭兵・変換役", pattern_id="変換役", side="party", row="back",
+            max_hp=112, attack=22, speed=11, kind="mage",
+            element="ice", tags=(), basic_buildup={Status.FREEZE: 60},
+            skills=[
+                Skill("transmute", "転化", power=20, element="fire",
+                      buildup={Status.BURN: 100}, cooldown=2,
+                      description="炎上を付ける。凍結中なら融解"),
+                Skill("chill", "冷却", power=20, element="ice",
+                      buildup={Status.FREEZE: 100}, cooldown=2,
+                      description="凍結を付ける。炎上中なら蒸発"),
+            ],
+        )
+    if pattern == "増幅役":
+        return Combatant(
+            id="amplifier", name="傭兵・増幅役", pattern_id="増幅役", side="party", row="back",
+            max_hp=108, attack=21, speed=10, kind="gunner",
+            element="lightning", tags=("shot",),
+            basic_buildup={Status.BLEED: 50},
+            skills=[
+                Skill("overcharge", "過充電", power=34, element="lightning",
+                      cooldown=3, description="高威力の雷。出血中で連鎖"),
+                Skill("heavy_shot", "重撃弾", power=32, tags=("blunt",),
+                      cooldown=3, description="高威力の打撃。凍結中で粉砕"),
+            ],
+        )
+    if pattern == "鼓舞役":
+        return Combatant(
+            id="inspirer", name="傭兵・鼓舞役", pattern_id="鼓舞役", side="party", row="back",
+            max_hp=118, attack=21, speed=12, kind="priest",
+            element="fire", tags=(), basic_buildup={Status.BURN: 50},
+            skills=[
+                Skill("rally", "鼓舞", heal=55, scope="ally", cooldown=2,
+                      description="味方1人を回復"),
+                Skill("ember", "火種", power=22, element="fire",
+                      buildup={Status.BURN: 80}, cooldown=1,
+                      description="炎上を付ける"),
+            ],
+        )
+    if pattern in ("粉砕役", "付与役", "回復役"):
+        return {"粉砕役": sample_party()[1], "付与役": sample_party()[2],
+                "回復役": sample_party()[3]}[pattern]
+    if pattern == "切り札役":
+        return Combatant(
+            id="trump", name="傭兵・切り札役", pattern_id="切り札役", side="party", row="back",
+            max_hp=100, attack=20, speed=9, kind="mage",
+            element="fire", tags=(), basic_buildup={Status.BURN: 40},
+            skills=[
+                Skill("cataclysm", "大火砲", power=60, element="fire",
+                      buildup={Status.BURN: 100}, cooldown=4,
+                      description="切り札。高威力だが再使用は長い"),
+                Skill("ember2", "火種", power=18, element="fire",
+                      buildup={Status.BURN: 60}, cooldown=1,
+                      description="炎上を付ける"),
+            ],
+        )
     raise ValueError(pattern)
+
+def enemy_group(condition: str) -> list[Combatant]:
+    def make(**kw) -> Combatant:
+        base = dict(side="enemy", row="front", kind="skeleton")
+        base.update(kw)
+        # First simulation showed 2-3 turn stomps; scale enemies up so
+        # build differences and return decisions have room to appear.
+        base["max_hp"] = round(base["max_hp"] * 1.9)
+        base["attack"] = round(base["attack"] * 1.35)
+        return Combatant(**base)
+
+    if condition == "雑魚集団":
+        return [
+            make(id=f"mob{i}", name=f"小鬼{i}", max_hp=90, attack=14,
+                 speed=8 + i, tags=("slash",))
+            for i in range(4)
+        ]
+    if condition == "硬い単体":
+        return [make(id="brute", name="重装の巨漢", max_hp=520, attack=26,
+                     speed=7, tags=("blunt",))]
+    if condition == "状態耐性":
+        group = [
+            make(id="ward1", name="結界の騎士", max_hp=240, attack=20,
+                 speed=9, tags=("slash",)),
+            make(id="ward2", name="結界の術師", row="back", max_hp=170,
+                 attack=24, speed=10, element="fire", tags=(),
+                 basic_buildup={Status.BURN: 50}),
+        ]
+        for enemy in group:
+            enemy.buildup_resist = 0.6
+        return group
+    # 状態異常を使ってくる敵
+    return [
+        make(id="spider", name="毒蜘蛛", max_hp=150, attack=16, speed=13,
+             element="poison", tags=(), basic_buildup={Status.POISON: 60}),
+        make(id="cultist", name="呪術師", row="back", max_hp=140, attack=24,
+             speed=10, element="fire", tags=(),
+             basic_buildup={Status.BURN: 60}),
+        make(id="skeleton", name="骸骨剣士", max_hp=230, attack=20, speed=8,
+             tags=("slash",), basic_buildup={Status.BLEED: 40}),
+    ]
+

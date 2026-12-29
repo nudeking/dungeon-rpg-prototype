@@ -12,9 +12,16 @@ from dataclasses import dataclass, field
 from .battle import Battle
 from .board import Board, generate_board_item
 from .content import sample_party
+from .enemies import make_boss, make_enemy_group
 from .equipment import generate_equipment
 from .expedition import Expedition, Loot
+from .guardians import GUARDIANS
+from .jobs import make_hero
+from .omen import omen_for_seed
+from .progression import gain_experience
+from .records import Records
 from .simulate import choose_action, enemy_group
+from .tavern import epithet_for, tavern_candidates
 
 CONDITIONS = ["雑魚集団", "状態異常敵", "硬い単体", "状態耐性"]
 
@@ -33,6 +40,52 @@ class Game:
         self.rng = random.Random(self.seed)
         self.pending_items: list = []  # unconfirmed until return
         self.last_battle_result = None
+        # Systems added 2026-12-29 (previously unimplemented list).
+        self.job = "銃士"
+        self.guardian_id = GUARDIANS[0]["id"]
+        self.relic_ids: list = []
+        self.omen = omen_for_seed(self.seed)
+        self.depth_band = 1
+        self.danger_rank = 0
+        self.level = 1
+        self.experience = 0
+        self.traits: list = []
+        self.pending_traits = 0
+        self.formations: list = []
+        self.exchange_candidates: list = []
+        self.records = Records()
+        self.merc_records: dict = {}
+        self.tavern = tavern_candidates(self.seed)
+        self.total_reactions = 0
+        self.held_mercenaries = [p.pattern_id for p in self.party[1:]
+                                 if p.pattern_id]
+        self.records.see_omen(self.omen["name"])
+
+    def change_job(self, job: str) -> None:
+        """Free job change in town; level is shared (decision)."""
+        old = self.party[0]
+        hero = make_hero(job)
+        hero.equipped = old.equipped
+        hero.suffixes = old.suffixes
+        if "trait_hp" in self.traits:
+            hero.max_hp += 20 * self.traits.count("trait_hp")
+        if "trait_speed" in self.traits:
+            hero.speed += self.traits.count("trait_speed")
+        hero.hp = hero.max_hp
+        self.party[0] = hero
+        self.job = job
+
+    def record_mercenary(self, pattern: str, **delta) -> dict:
+        record = self.merc_records.setdefault(
+            pattern, {"expeditions": 0, "reactions": 0, "covers": 0,
+                      "boss_kills": 0})
+        for key, value in delta.items():
+            record[key] = record.get(key, 0) + value
+        record["epithet"] = epithet_for(record)
+        return record
+
+    def confirm_experience(self, amount: int) -> int:
+        return gain_experience(self, amount)
 
     def return_to_town(self) -> None:
         """Free full recovery on return (decision 2026-12-23)."""
@@ -66,6 +119,11 @@ class Game:
             enemy.attack = round(enemy.attack * (1 + floor * 0.2) * scale)
         battle = Battle(self.party, enemies, frames=self.board.frames(),
                         seed=self.rng.randrange(10**6))
+        from .guardians import apply_guardian, apply_relics
+        apply_guardian(battle, self.guardian_id)
+        apply_relics(battle, self.relic_ids)
+        for enemy in enemies:
+            self.records.see_enemy(enemy.name)
         guard = 0
         while not battle.finished and battle.turn <= 30 and guard < 500:
             actor = battle.current
@@ -77,6 +135,7 @@ class Game:
                 skill, target = choose_action(battle, actor, "reaction", "A_粉砕")
                 battle.act(actor, skill, target)
             guard += 1
+        self.total_reactions += battle.stats.get("reactions", 0)
         if battle.finished == "victory":
             self.last_battle_result = "victory"
             for member in self.party:

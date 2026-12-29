@@ -40,6 +40,8 @@ class Equipment:
     base_power: int
     budget: int = BUDGET
     suffix_id: str = ""
+    item_id: str = ""
+    exchanged: bool = False  # exchanged items cannot be re-exchanged
 
 
 def generate_equipment(seed: int, slot: str, depth: int) -> Equipment:
@@ -53,8 +55,9 @@ def generate_equipment(seed: int, slot: str, depth: int) -> Equipment:
     )[0]
     suffix_id, suffix = ("", "") if rarity == "並" else rng.choice(SUFFIX_DEFS)
     base_power = 10 + depth * 6 if slot in {"weapon", "armor"} else 10
+    item_id = f"{slot}-{seed}-{depth}-{base_name}"
     return Equipment(slot, base_name, prefix, suffix, rarity, base_power,
-                     suffix_id=suffix_id)
+                     suffix_id=suffix_id, item_id=item_id)
 
 
 def equip(combatant, item: Equipment, inventory: list) -> None:

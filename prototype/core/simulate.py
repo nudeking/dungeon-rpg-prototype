@@ -8,7 +8,14 @@ Run: python -m core.simulate [seeds]
 """
 from __future__ import annotations
 
-import statistics
+try:
+    import statistics
+except ModuleNotFoundError:  # pygbag runtime lacks statistics
+    class statistics:  # noqa: N801 - drop-in for mean only
+        @staticmethod
+        def mean(values):
+            values = list(values)
+            return sum(values) / len(values) if values else 0.0
 import sys
 from collections import defaultdict
 
